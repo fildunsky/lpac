@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,4 +88,20 @@ void at_probe_capability_optional(struct at_userdata *userdata, const char *comm
     at_emit_command(userdata, "%s=?", command);
     if (at_expect_with_deadline(userdata, NULL, NULL, AT_PROBE_DEADLINE_MS) != 0)
         fprintf(stderr, "AT capability probe %s: no response (continuing)\n", command);
+}
+
+static int at_line_is_decimal_channel(const char *line) {
+    if (!line || !*line)
+        return 0;
+    for (; *line; line++) {
+        if (!isdigit((unsigned char)*line))
+            return 0;
+    }
+    return 1;
+}
+
+/* Fibocom FM350-GL answers AT+CCHO with a bare decimal channel line instead of the
+ * standard "+CCHO: <id>". Accept either. */
+int at_expect_ccho_channel(struct at_userdata *userdata, char **out) {
+    return at_expect_with_deadline_ex(userdata, out, "+CCHO: ", at_line_is_decimal_channel, AT_RECOVERY_DEADLINE_MS);
 }

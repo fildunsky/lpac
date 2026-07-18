@@ -59,12 +59,13 @@ int at_write_command(struct at_userdata *userdata, const char *command) {
 }
 
 /* Consumes one line from userdata->at_read_buffer into `line` and applies the common
- * AT response bookkeeping (OK/ERROR detection, `expected` prefix capture).
+ * AT response bookkeeping (OK/ERROR detection, `expected` prefix capture, and the
+ * optional `is_fallback_match` capture for lines that don't match `expected`).
  * Returns 2 if no complete line is buffered yet (caller should wait for more data),
  * 1 if a line was processed and the caller should check for another one, or 0 once
  * `result`/`found_response_data` are final. */
 static int at_process_line(struct at_userdata *userdata, char *line, size_t line_size, const char *expected,
-                           char **found_response_data, int *result) {
+                           int (*is_fallback_match)(const char *line), char **found_response_data, int *result) {
     char *newline = memchr(userdata->at_read_buffer, '\n', userdata->at_read_buffer_len);
     if (!newline)
         return 2;
@@ -99,12 +100,16 @@ static int at_process_line(struct at_userdata *userdata, char *line, size_t line
         *found_response_data = strdup(line + strlen(expected));
         while (*found_response_data && (*found_response_data)[0] == ' ')
             memmove(*found_response_data, *found_response_data + 1, strlen(*found_response_data));
+    } else if (is_fallback_match && is_fallback_match(line)) {
+        free(*found_response_data);
+        *found_response_data = strdup(line);
     }
     return 1;
 }
 
 #if defined(__linux__)
-int at_expect_with_deadline(struct at_userdata *userdata, char **response, const char *expected, int deadline_ms) {
+int at_expect_with_deadline_ex(struct at_userdata *userdata, char **response, const char *expected,
+                               int (*is_fallback_match)(const char *line), int deadline_ms) {
     char line[AT_BUFFER_SIZE];
     _cleanup_free_ char *found_response_data = NULL;
     int result = -1;
@@ -128,7 +133,8 @@ int at_expect_with_deadline(struct at_userdata *userdata, char **response, const
     }
 
     while (1) {
-        const int status = at_process_line(userdata, line, sizeof(line), expected, &found_response_data, &result);
+        const int status =
+            at_process_line(userdata, line, sizeof(line), expected, is_fallback_match, &found_response_data, &result);
         if (status == 0)
             goto end;
         if (status == 1)
@@ -182,7 +188,8 @@ static int at_elapsed_ms(const struct timespec *start) {
     return (int)((now.tv_sec - start->tv_sec) * 1000 + (now.tv_nsec - start->tv_nsec) / 1000000);
 }
 
-int at_expect_with_deadline(struct at_userdata *userdata, char **response, const char *expected, int deadline_ms) {
+int at_expect_with_deadline_ex(struct at_userdata *userdata, char **response, const char *expected,
+                               int (*is_fallback_match)(const char *line), int deadline_ms) {
     char line[AT_BUFFER_SIZE];
     _cleanup_free_ char *found_response_data = NULL;
     int result = -1;
@@ -192,7 +199,8 @@ int at_expect_with_deadline(struct at_userdata *userdata, char **response, const
         *response = NULL;
 
     while (1) {
-        const int status = at_process_line(userdata, line, sizeof(line), expected, &found_response_data, &result);
+        const int status =
+            at_process_line(userdata, line, sizeof(line), expected, is_fallback_match, &found_response_data, &result);
         if (status == 0)
             goto end;
         if (status == 1)
@@ -242,6 +250,10 @@ end:
     return result;
 }
 #endif
+
+int at_expect_with_deadline(struct at_userdata *userdata, char **response, const char *expected, int deadline_ms) {
+    return at_expect_with_deadline_ex(userdata, response, expected, NULL, deadline_ms);
+}
 
 int at_expect(struct at_userdata *userdata, char **response, const char *expected) {
     return at_expect_with_deadline(userdata, response, expected, AT_DEFAULT_DEADLINE_MS);
