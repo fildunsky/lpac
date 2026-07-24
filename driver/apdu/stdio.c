@@ -49,17 +49,22 @@ err:
     return -1;
 }
 
-static bool json_request(const char *func, const uint8_t *param, unsigned param_len) {
+// Возврат: 0 - успех, -1 - ошибка. Вызовы ниже используют идиому
+// `if (json_request(...)) return -1;` (ненулевое = ошибка), как и json_response.
+// json_print сменил тип с int(0=успех) на bool(true=успех) - если вернуть его
+// напрямую, `if (json_request())` срабатывало бы на УСПЕХЕ и connect/transmit
+// возвращали -1 всегда (stdio-бэкенд мгновенно падал). Приводим к 0/-1.
+static int json_request(const char *func, const uint8_t *param, unsigned param_len) {
     _cleanup_free_ char *param_hex = NULL;
     _cleanup_cjson_ cJSON *jpayload = NULL;
 
     if (param && param_len) {
         param_hex = malloc((2 * param_len) + 1);
         if (param_hex == NULL) {
-            return false;
+            return -1;
         }
         if (euicc_hexutil_bin2hex(param_hex, (2 * param_len) + 1, param, param_len) < 0) {
-            return false;
+            return -1;
         }
     } else {
         param_hex = NULL;
@@ -67,16 +72,16 @@ static bool json_request(const char *func, const uint8_t *param, unsigned param_
 
     jpayload = cJSON_CreateObject();
     if (jpayload == NULL) {
-        return false;
+        return -1;
     }
     if (cJSON_AddStringOrNullToObject(jpayload, "func", func) == NULL) {
-        return false;
+        return -1;
     }
     if (cJSON_AddStringOrNullToObject(jpayload, "param", param_hex) == NULL) {
-        return false;
+        return -1;
     }
 
-    return json_print("apdu", jpayload);
+    return json_print("apdu", jpayload) ? 0 : -1;
 }
 
 static int json_response(int *ecode, uint8_t **data, uint32_t *data_len) {

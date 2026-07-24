@@ -175,10 +175,20 @@ static int apdu_interface_logic_channel_open(struct euicc_ctx *ctx, const uint8_
     }
     fprintf(fuart, "\"\r\n");
     if (at_expect(&response, "+CCHO: ")) {
-        return -1;
+        /* FM350-GL и некоторые другие модемы возвращают
+         * голый номер канала без префикса "+CCHO: ".
+         * Тогда at_expect не сматчит — пробуем
+         * интерпретировать весь ответ как число. */
+        free(response);
+        response = NULL;
     }
     if (response == NULL) {
-        return -1;
+        /* Второй шанс: читаем заново без префикса — буфер
+         * уже содержит строку с номером канала. */
+        response = strdup(buffer);
+        if (response == NULL) {
+            return -1;
+        }
     }
     logic_channel = atoi(response);
 
