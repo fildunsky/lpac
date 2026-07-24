@@ -1,0 +1,84 @@
+name: Build lpac for OpenWrt 25.12.5
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.target }}/${{ matrix.subtarget }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: armsr
+            subtarget: armv7
+            sdk_suffix: armsr-armv7_gcc-14.3.0_musl_eabi
+          - target: armsr
+            subtarget: armv8
+            sdk_suffix: armsr-armv8_gcc-14.3.0_musl
+          - target: ramips
+            subtarget: mt7621
+            sdk_suffix: ramips-mt7621_gcc-14.3.0_musl
+          - target: x86
+            subtarget: "64"
+            sdk_suffix: x86-64_gcc-14.3.0_musl
+          - target: rockchip
+            subtarget: armv8
+            sdk_suffix: rockchip-armv8_gcc-14.3.0_musl
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential gawk gettext git \
+            libncurses-dev libssl-dev python3 unzip wget zstd
+
+      - name: Download OpenWrt SDK
+        run: |
+          BASE="https://downloads.openwrt.org/releases/25.12.5/targets"
+          URL="${BASE}/${{ matrix.target }}/${{ matrix.subtarget }}/openwrt-sdk-25.12.5-${{ matrix.sdk_suffix }}.Linux-x86_64.tar.zst"
+          echo "Downloading $URL"
+          curl -fL --connect-timeout 30 --retry 3 -o /tmp/sdk.tar.zst "$URL"
+
+      - name: Extract SDK
+        run: |
+          mkdir -p /tmp/sdk
+          tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk --strip-components=1
+          rm /tmp/sdk.tar.zst
+          echo "SDK extracted to /tmp/sdk"
+
+      - name: Install lpac package into SDK
+        run: |
+          mkdir -p /tmp/sdk/package/lpac
+          cp -r openwrt/* /tmp/sdk/package/lpac/
+          echo "Package structure:"
+          find /tmp/sdk/package/lpac -type f | sort
+
+      - name: Update feeds and compile lpac
+        run: |
+          cd /tmp/sdk
+          echo "src-git packages https://git.openwrt.org/feed/packages.git^25.12.5" > feeds.conf
+          ./scripts/feeds update packages
+          ./scripts/feeds install -p packages libpcsclite pcscd libcurl libmbim uqmi
+          echo "CONFIG_PACKAGE_lpac=m" >> .config
+          make defconfig
+          make package/lpac/compile V=s -j$(nproc)
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p artifacts
+          find /tmp/sdk/bin -name 'lpac*.apk' -exec cp {} artifacts/ \;
+          find /tmp/sdk/bin -name 'lpac*.ipk' -exec cp {} artifacts/ \;
+          ls -la artifacts/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lpac-${{ matrix.target }}-${{ matrix.subtarget }}
+          path: artifacts/
