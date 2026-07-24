@@ -63,7 +63,8 @@ jobs:
       - name: Update feeds and compile lpac
         run: |
           cd /tmp/sdk
-          echo "src-git packages https://git.openwrt.org/feed/packages.git^25.12.5" > feeds.conf
+          # SDK already ships feeds.conf.default pinned to the release — use it as-is
+          cp feeds.conf.default feeds.conf
           ./scripts/feeds update packages
           ./scripts/feeds install -p packages libpcsclite pcscd libcurl libmbim uqmi
           echo "CONFIG_PACKAGE_lpac=m" >> .config
